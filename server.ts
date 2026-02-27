@@ -61,7 +61,8 @@ app.get("/api/posts", async (req, res) => {
 
     // Map Supabase schema to frontend schema
     const posts = (data || []).map(p => ({
-      id: p.id || Math.random(),
+      // Fallback to confessiontext if id is missing or null
+      id: (p.id !== undefined && p.id !== null) ? p.id : p.confessiontext,
       content: p.confessiontext || "",
       votes: p.like || 0,
       created_at: p.created_at || new Date().toISOString(),
@@ -171,6 +172,8 @@ app.post("/api/posts/:id/vote", async (req, res) => {
   }
 
   try {
+    console.log(`Vote request for ID: "${id}" with delta: ${delta}`);
+    
     // Check if user already voted (Local Check)
     const existingVote = db.prepare("SELECT vote_type FROM post_votes WHERE post_id = ? AND ip_address = ?").get(id, ip);
     
@@ -178,32 +181,69 @@ app.post("/api/posts/:id/vote", async (req, res) => {
       return res.status(403).json({ error: "You have already voted on this post." });
     }
 
-    // Record the vote locally
-    db.prepare("INSERT INTO post_votes (post_id, ip_address, vote_type) VALUES (?, ?, ?)").run(id, ip, delta);
-    
     // Update Supabase
-    // First get current like count
-    const { data: post, error: fetchError } = await supabase
+    let post = null;
+    let fetchError = null;
+    let usedColumn = 'id';
+
+    // 1. Try finding by 'id' column
+    const idResult = await supabase
       .from('confessions')
-      .select('like')
+      .select('like, confessiontext, id')
       .eq('id', id)
       .maybeSingle();
+    
+    if (idResult.error && idResult.error.code === '42703') {
+      // Column 'id' does not exist, fall back to confessiontext
+      console.log('Column "id" missing, trying "confessiontext"');
+      const textResult = await supabase
+        .from('confessions')
+        .select('like, confessiontext')
+        .eq('confessiontext', id)
+        .maybeSingle();
+      
+      post = textResult.data;
+      fetchError = textResult.error;
+      usedColumn = 'confessiontext';
+    } else if (!idResult.data) {
+      // Column exists but no match by ID, try matching by confessiontext as a second chance
+      console.log('No match by ID, trying "confessiontext" as fallback');
+      const textResult = await supabase
+        .from('confessions')
+        .select('like, confessiontext, id')
+        .eq('confessiontext', id)
+        .maybeSingle();
+      
+      post = textResult.data;
+      fetchError = textResult.error;
+      usedColumn = post ? (post.id ? 'id' : 'confessiontext') : 'confessiontext';
+    } else {
+      post = idResult.data;
+      fetchError = idResult.error;
+    }
 
     if (fetchError) throw fetchError;
+    
     if (!post) {
-      return res.status(404).json({ error: "Post not found in database." });
+      console.error(`Post not found for identifier: ${id}`);
+      return res.status(404).json({ error: "Post not found in database. The post might have been deleted or the ID is invalid." });
     }
 
     const newLikes = (post.like || 0) + delta;
+    const identifierValue = usedColumn === 'id' ? (post.id || id) : post.confessiontext;
 
-    const { error: updateError } = await supabase
+    console.log(`Updating post using ${usedColumn} = ${identifierValue}`);
+
+    const updateResult = await supabase
       .from('confessions')
       .update({ like: newLikes })
-      .eq('id', id);
+      .eq(usedColumn, identifierValue);
 
-    if (updateError) throw updateError;
+    if (updateResult.error) throw updateResult.error;
+
+    // Record the vote locally ONLY after Supabase success
+    db.prepare("INSERT INTO post_votes (post_id, ip_address, vote_type) VALUES (?, ?, ?)").run(id, ip, delta);
     
-    // Use the original id (could be string or number)
     io.emit("post_updated", { id, delta, type: 'vote' });
     res.json({ success: true });
   } catch (err: any) {
