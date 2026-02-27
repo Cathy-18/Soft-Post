@@ -162,10 +162,13 @@ app.post("/api/posts", async (req, res) => {
   }
 });
 
-app.post("/api/posts/:id/vote", async (req, res) => {
-  const { id } = req.params;
-  const { delta } = req.body; // 1 for like, -1 for dislike
+app.post("/api/posts/vote", async (req, res) => {
+  const { id, delta } = req.body; // id can be number or string, delta is 1 or -1
   const ip = req.ip || "unknown";
+
+  if (!id) {
+    return res.status(400).json({ error: "Post ID is required." });
+  }
 
   if (delta !== 1 && delta !== -1) {
     return res.status(400).json({ error: "Invalid vote type." });
@@ -251,6 +254,20 @@ app.post("/api/posts/:id/vote", async (req, res) => {
     console.error('Supabase vote error message:', err.message);
     res.status(500).json({ error: "Failed to vote in external database. " + (err.message || "") });
   }
+});
+
+// JSON 404 for API routes
+app.all("/api/*", (req, res) => {
+  res.status(404).json({ error: `API route not found: ${req.method} ${req.originalUrl}` });
+});
+
+// Global error handler for API
+app.use("/api", (err: any, req: any, res: any, next: any) => {
+  console.error("Global API Error:", err);
+  res.status(err.status || 500).json({
+    error: err.message || "Internal Server Error",
+    details: process.env.NODE_ENV === "development" ? err.stack : undefined
+  });
 });
 
 // Vite middleware for development

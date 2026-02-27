@@ -205,15 +205,20 @@ function FeedPage() {
     
     try {
       setUserVotes(prev => ({ ...prev, [id]: voteValue }));
-      const res = await fetch(`/api/posts/${id}/vote`, {
+      const res = await fetch('/api/posts/vote', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ delta: voteValue })
+        body: JSON.stringify({ id, delta: voteValue })
       });
 
-      if (!res.ok) {
+      const contentType = res.headers.get("content-type");
+      if (contentType && contentType.includes("application/json")) {
         const data = await res.json();
-        throw new Error(data.error);
+        if (!res.ok) throw new Error(data.error || 'Unknown server error');
+      } else {
+        const text = await res.text();
+        console.error('Server returned non-JSON response:', text.substring(0, 200));
+        throw new Error('Server returned an unexpected response format. Please try again later.');
       }
     } catch (err: any) {
       console.error('Failed to vote', err);
