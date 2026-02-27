@@ -1,0 +1,19 @@
+@import "tailwindcss";
+
+@theme {
+  --color-background-soft: #FFF0F5;
+  --color-card-surface: #FFFFFF;
+  --color-accent-soft: #FFE4E1;
+  --color-text-soft: #4A4A4A;
+  --radius-soft: 24px;
+}
+
+@layer base {
+  body {
+    @apply bg-background-soft text-text-soft antialiased;
+  }
+}
+
+.glass-header {
+  @apply sticky top-0 z-50 bg-white/70 backdrop-blur-md border-b border-accent-soft;
+}
